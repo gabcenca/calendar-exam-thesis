@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Programación de examen de tesis</title>
+<style>
+  :root { --text:#1d2330; --muted:#6b7385; --line:#e3e6ec; --blue:#2f5bd3; --green:#1f8a4c; --green-soft:#dff3e6; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:#f6f7f9; color:var(--text); }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; }
+  p { margin: 0 0 16px; color: var(--muted); }
+  .box { background:#fff; border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:16px; }
+  label { font-weight:600; display:block; margin-bottom:6px; }
+  select { font:inherit; padding:10px; border:1px solid var(--line); border-radius:8px; width:100%; max-width:300px; }
+  table { width:100%; border-collapse:collapse; font-size:.85rem; }
+  th { position:sticky; top:0; background:#fff; font-weight:600; color:var(--muted); padding:6px 2px; font-size:.75rem; }
+  td { padding:2px; text-align:center; }
+  td.dia { text-align:left; white-space:nowrap; padding-right:8px; font-weight:500; }
+  tr.semana td { border-top: 2px solid var(--line); }
+  button.c { width:100%; min-height:36px; border:1px solid var(--line); border-radius:6px; background:#fff;
+             font:inherit; font-size:.75rem; color:var(--muted); cursor:pointer; }
+  button.c.mio { background: var(--blue); border-color: var(--blue); color:#fff; font-weight:600; }
+  button.c.todos { outline: 3px solid var(--green); outline-offset:-3px; }
+  button.c:disabled { cursor:default; }
+  .save { position:sticky; bottom:12px; margin-top:16px; width:100%; font:inherit; font-weight:600; padding:14px;
+          border:0; border-radius:10px; background:var(--blue); color:#fff; cursor:pointer; box-shadow:0 4px 12px rgba(0,0,0,.15); }
+  .save:disabled { opacity:.5; cursor:default; }
+  .msg { text-align:center; margin-top:10px; font-weight:600; }
+  .demo { background:#fff6dd; border:1px solid #f0d98a; color:#7a5b00; padding:10px; border-radius:8px; font-size:.85rem; display:none; margin-bottom:16px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Programación de examen de tesis</h1>
+  <p>Elige tu nombre y marca <strong>todos</strong> los horarios en los que puedes. Luego presiona Guardar.</p>
+
+  <div class="demo" id="demo"><strong>Modo de prueba:</strong> falta conectar Google Sheets (ver README). Por ahora no se guarda nada.</div>
+
+  <div class="box">
+    <label for="quien">Nombre</label>
+    <select id="quien"><option value="">Selecciona…</option></select>
+  </div>
+
+  <div class="box">
+    <table id="tabla"></table>
+    <button class="save" id="guardar" disabled>Guardar mi disponibilidad</button>
+    <div class="msg" id="msg"></div>
+  </div>
+</main>
+
+<script>
+/* ============ CONFIGURACIÓN ============ */
+const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbw9RUWh742vaAnafYwjQA77cGCsE2w03guXeQNOPtUVtuYeEDacccf1iIYgbQmzDlWx/exec";   // URL de tu Apps Script (ver README). Vacío = modo de prueba.
+const ASESORES = ["Dra. Nancy Calderón Cortés", "Dr. Adrián Ghilardi", "Mtra. Sofía Zorrilla Azcué",
+                  "Dra. Angela Cuerva Robayo", "Dra. Silvia Álvarez Clare", "Dr. Hernando Rodríguez Correa"];
+const FECHA_INICIO = "2027-01-21";
+const FECHA_FIN    = "2027-02-21";
+const FESTIVOS = ["2027-02-01"];   // Día de la Constitución
+const HORARIOS = ["09:00-11:00", "10:00-12:00", "11:00-13:00", "12:00-14:00", "13:00-15:00", "17:00-19:00"];
+/* ======================================= */
+
+const $ = id => document.getElementById(id);
+let datos = {};          // { "Asesor 1": ["2027-01-21|09:00-11:00", ...], ... }
+let mio = new Set();     // selección del asesor actual (sin guardar)
+
+// Días hábiles
+const dias = [];
+for (let d = new Date(FECHA_INICIO + "T12:00"); d <= new Date(FECHA_FIN + "T12:00"); d.setDate(d.getDate() + 1)) {
+  const f = d.toISOString().slice(0, 10);
+  if (d.getDay() > 0 && d.getDay() < 6 && !FESTIVOS.includes(f)) dias.push(f);
+}
+const fechaCorta = f => new Date(f + "T12:00").toLocaleDateString("es-MX", { weekday: "short", day: "numeric", month: "short" });
+const quienes = k => ASESORES.filter(a => (datos[a] || []).includes(k));
+
+function pintar() {
+  const yo = $("quien").value;
+
+  // Tabla
+  let html = "<tr><th></th>" + HORARIOS.map(h => `<th>${h.replace("-", "<br>")}</th>`).join("") + "</tr>";
+  let semanaAnterior = null;
+  for (const f of dias) {
+    const lunes = new Date(f + "T12:00"); lunes.setDate(lunes.getDate() - (lunes.getDay() + 6) % 7);
+    const nueva = semanaAnterior && +lunes !== +semanaAnterior; semanaAnterior = lunes;
+    html += `<tr class="${nueva ? "semana" : ""}"><td class="dia">${fechaCorta(f)}</td>`;
+    for (const h of HORARIOS) {
+      const k = f + "|" + h;
+      const otros = quienes(k).filter(a => a !== yo).length + (yo && mio.has(k) ? 1 : 0);
+      const cls = (yo && mio.has(k) ? " mio" : "") + (otros === ASESORES.length ? " todos" : "");
+      html += `<td><button class="c${cls}" data-k="${k}" ${yo ? "" : "disabled"}>${otros ? otros + "/" + ASESORES.length : ""}</button></td>`;
+    }
+    html += "</tr>";
+  }
+  $("tabla").innerHTML = html;
+}
+
+$("tabla").onclick = e => {
+  const k = e.target.closest("button.c")?.dataset.k;
+  if (!k) return;
+  mio.has(k) ? mio.delete(k) : mio.add(k);
+  $("guardar").disabled = false; $("msg").textContent = "";
+  pintar();
+};
+
+$("quien").onchange = () => {
+  mio = new Set(datos[$("quien").value] || []);
+  $("guardar").disabled = true; $("msg").textContent = "";
+  pintar();
+};
+
+$("guardar").onclick = async () => {
+  const asesor = $("quien").value;
+  $("guardar").disabled = true; $("msg").textContent = "Guardando…";
+  try {
+    if (SCRIPT_URL) {
+      const r = await (await fetch(SCRIPT_URL, { method: "POST", body: JSON.stringify({ asesor, slots: [...mio] }) })).json();
+      if (!r.ok) throw new Error(r.error);
+      datos = r.datos;
+    } else {
+      datos[asesor] = [...mio];
+    }
+    $("msg").textContent = "✅ ¡Guardado! Gracias.";
+  } catch (err) {
+    $("msg").textContent = "❌ No se pudo guardar. Intenta de nuevo.";
+    $("guardar").disabled = false;
+  }
+  pintar();
+};
+
+for (const a of ASESORES) $("quien").insertAdjacentHTML("beforeend", `<option>${a}</option>`);
+if (!SCRIPT_URL) $("demo").style.display = "block";
+(SCRIPT_URL ? fetch(SCRIPT_URL).then(r => r.json()).then(r => { datos = r.datos || {}; }) : Promise.resolve())
+  .then(pintar, () => { pintar(); $("msg").textContent = "❌ No se pudieron cargar las respuestas. Recarga la página."; });
+</script>
+</body>
+</html>
